@@ -35,6 +35,10 @@ class Node:
     error: str = ""
     pins: list[dict] = field(default_factory=list)
     projects: list[dict] = field(default_factory=list)
+    # None means the node runs a build that predates the sessions listing — different
+    # from an empty list, which means it has no Claude sessions at all.
+    sessions: list[dict] | None = None
+    user: str = ""
 
     @property
     def base_url(self) -> str:
@@ -106,6 +110,8 @@ def _apply(node: Node, payload: dict) -> Node:
     # Absent on nodes still running a pre-tickets build — an old peer degrades
     # to "no projects", never to an error.
     node.projects = payload.get("projects", [])
+    node.sessions = payload.get("sessions")
+    node.user = str(payload.get("user") or "")
     node.reachable = True
     return node
 

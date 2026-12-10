@@ -1,0 +1,152 @@
+{% extends "base.html" %}
+{% block title %}Sessions{% endblock %}
+{% block content %}
+
+{% macro table(rows, named) %}
+<table class="tickets sessions">
+  <thead>
+    <tr>
+      <th></th><th>Session</th><th>Device</th><th>Project</th><th>Directory</th>
+      <th>Last active</th><th>Size</th><th></th>
+    </tr>
+  </thead>
+  <tbody>
+  {% for r in rows %}
+    {% set s = r.session %}
+    <tr data-filter="{{ (s.name ~ ' ' ~ r.node ~ ' ' ~ s.project ~ ' ' ~ s.cwd) | lower }}">
+      <td><span class="dot {{ 'up' if s.live }}" style="display:inline-block" title="{{ s.status or 'not running' }}"></span></td>
+      <td style="white-space:nowrap">
+        {% if named %}<strong>{{ s.name }}</strong>
+        {% else %}<span class="sub">{{ s.label }}</span>{% endif %}
+        {% if s.live %}<span class="pill on">{{ s.status }}</span>{% endif %}
+      </td>
+      <td class="mono" style="font-size:13px; white-space:nowrap">
+        {{ r.node }}{% if r.is_self %} <span class="tag">here</span>{% endif %}
+      </td>
+      <td>{% if s.project %}<a href="/p/{{ s.project }}">{{ s.project }}</a>{% endif %}</td>
+      <td class="sub mono" style="font-size:12px; word-break:break-all">{{ s.cwd or '—' }}</td>
+      <td class="sub" style="font-size:12px; white-space:nowrap">{{ s.updated | human_age }}</td>
+      <td class="sub" style="font-size:12px; white-space:nowrap; text-align:right">{{ s.size | human_size }}</td>
+      <td style="white-space:nowrap; text-align:right">
+        <a class="btn open-link" data-base="{{ open_url(r) }}" href="{{ open_url(r) }}"
+           title="Opens a terminal on this computer, attached to the tmux window on {{ r.node }}">Open</a>
+        <button class="ghost copy-cmd" data-base="{{ open_command(r) }}"
+                title="{{ open_command(r) }}">Copy</button>
+      </td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endmacro %}
+
+<h1>Sessions</h1>
+<p class="sub">
+  Every Claude Code session on every device. A session and a tmux window share a name:
+  opening <code>nature</code> gives you a tmux window called <code>nature</code>, in its
+  directory, with that conversation resumed — on the machine that holds it.
+</p>
+
+<div class="toolbar">
+  <input type="search" id="q" placeholder="Filter by name, device, project, path…" autocomplete="off">
+  <label class="sub" for="tmux" style="white-space:nowrap">tmux session</label>
+  <input type="text" id="tmux" value="{{ default_tmux }}" size="12" spellcheck="false"
+         title="Which tmux session the window is created in">
+</div>
+
+{% for n in outdated %}
+<div class="note warn" style="margin-bottom:10px">
+  <strong class="mono">{{ n.name }}</strong> runs an older labboard that does not report
+  sessions. Update it there: <code>git pull && uv sync && systemctl --user restart labboard</code>
+</div>
+{% endfor %}
+{% for n in unreachable %}
+<div class="note warn" style="margin-bottom:10px">
+  <strong class="mono">{{ n.name }}</strong> is online but labboard did not answer
+  ({{ n.error or 'unknown' }}) — its sessions are not listed.
+</div>
+{% endfor %}
+
+{% if not named and not unnamed %}
+<div class="empty">
+  <p>No Claude sessions found.</p>
+  <p class="sub">They are read from <code>~/.claude/projects</code> on each device.</p>
+</div>
+{% endif %}
+
+{% if named %}
+{{ table(named, true) }}
+{% endif %}
+
+{% if unnamed %}
+<details class="group" style="margin-top:18px">
+  <summary>
+    <span class="glabel">Unnamed sessions — shown by directory. Opening one names it after its window.</span>
+    <span class="gcount">{{ unnamed | length }}</span>
+  </summary>
+  <div class="gbody">{{ table(unnamed, false) }}</div>
+</details>
+{% endif %}
+
+<h2>How opening works</h2>
+<div class="panel sub" style="line-height:1.7">
+  <strong>Open</strong> is a <code>labboard://</code> link. Your browser hands it to labboard on
+  <em>the computer you are sitting at</em>, which opens a terminal and attaches to the tmux
+  window — over <code>ssh</code> when the session lives on another machine. Set that up once
+  per computer with <code>labboard ws handler</code>.<br>
+  <strong>Copy</strong> puts the equivalent command on the clipboard, for a terminal you
+  already have open. <code>labboard ws</code> on its own shows this same list in the terminal.<br>
+  This page starts nothing itself: the service is read-only and has no terminal.
+</div>
+
+<script>
+(function () {
+  var q = document.getElementById('q'), tmux = document.getElementById('tmux');
+  var KEY = 'labboard.tmux', DEFAULT = {{ default_tmux | tojson }};
+  var OK = /^[A-Za-z0-9_@+][A-Za-z0-9_.@+-]{0,63}$/;
+
+  try { var saved = localStorage.getItem(KEY); if (saved && OK.test(saved)) tmux.value = saved; } catch (e) {}
+
+  function apply() {
+    var v = tmux.value.trim(), valid = OK.test(v);
+    tmux.style.borderColor = (v && !valid) ? 'var(--danger)' : '';
+    // The default is left implicit, so a link keeps working if the default ever changes.
+    var extra = (valid && v !== DEFAULT) ? v : '';
+    document.querySelectorAll('.open-link').forEach(function (a) {
+      a.href = a.dataset.base + (extra ? '&tmux=' + encodeURIComponent(extra) : '');
+    });
+    document.querySelectorAll('.copy-cmd').forEach(function (b) {
+      b.dataset.cmd = b.dataset.base + (extra ? ' -t ' + extra : '');
+      b.title = b.dataset.cmd;
+    });
+    if (valid) { try { localStorage.setItem(KEY, v); } catch (e) {} }
+  }
+  tmux.addEventListener('input', apply);
+  apply();
+
+  q.addEventListener('input', function () {
+    var needle = q.value.trim().toLowerCase();
+    document.querySelectorAll('table.sessions tbody tr').forEach(function (tr) {
+      tr.hidden = needle && tr.dataset.filter.indexOf(needle) === -1;
+    });
+  });
+
+  document.querySelectorAll('.copy-cmd').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var text = b.dataset.cmd, label = b.textContent;
+      function done() { b.textContent = 'Copied'; setTimeout(function () { b.textContent = label; }, 1200); }
+      // navigator.clipboard needs a secure context; the plain-http short URL is not one.
+      if (navigator.clipboard && window.isSecureContext) {
+        navigator.clipboard.writeText(text).then(done);
+      } else {
+        var ta = document.createElement('textarea');
+        ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+        document.body.appendChild(ta); ta.select();
+        try { document.execCommand('copy'); done(); } catch (e) { prompt('Copy this command:', text); }
+        document.body.removeChild(ta);
+      }
+    });
+  });
+})();
+</script>
+
+{% endblock %}

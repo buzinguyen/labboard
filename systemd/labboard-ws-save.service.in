@@ -1,0 +1,16 @@
+# Template — install.sh substitutes @REPO@ and writes the result to
+# ~/.config/systemd/user/labboard-ws-save.service. Do not install this file directly.
+#
+# Records which Claude Code sessions are open in which tmux windows, so that
+# `labboard ws up` can rebuild them after a reboot. Deliberately NOT sandboxed like
+# labboard.service: it has to reach tmux's socket in /tmp and write its snapshot, and
+# it serves nothing — it is a local command run on a timer, with no listener at all.
+
+[Unit]
+Description=labboard — snapshot Claude sessions open in tmux
+Documentation=https://github.com/buzinguyen/labboard
+
+[Service]
+Type=oneshot
+ExecStart=@REPO@/.venv/bin/labboard ws save --quiet
+Nice=15

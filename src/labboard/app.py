@@ -9,6 +9,7 @@ mutating endpoints manage pins, which are entries in a local config file.
 
 from __future__ import annotations
 
+import getpass
 import socket
 import time
 from pathlib import Path
@@ -17,7 +18,10 @@ from fastapi import FastAPI, Form, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 
-from . import __version__, board, browse, config, media, organize, render, tailnet, tasks
+from . import (
+    __version__, board, browse, config, media, organize, render, sessions, tailnet, tasks,
+    workspace,
+)
 from .safety import AccessDenied, PinUnavailable, resolve
 
 TEMPLATES = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
@@ -25,6 +29,10 @@ TEMPLATES.env.filters["human_size"] = browse.human_size
 TEMPLATES.env.filters["human_age"] = browse.human_age
 
 HOSTNAME = socket.gethostname()
+try:
+    USER = getpass.getuser()
+except (KeyError, OSError):
+    USER = ""
 
 
 def create_app(self_port: int = 8765) -> FastAPI:
@@ -282,6 +290,10 @@ def create_app(self_port: int = 8765) -> FastAPI:
             "version": __version__,
             "pins": [{**p.to_dict(), "exists": p.exists} for p in config.load_pins()],
             "projects": [v.to_dict() for v in board.local_projects()],
+            # Claude sessions: name, directory, liveness — never transcript content.
+            "sessions": [s.to_dict() for s in sessions.local_sessions()],
+            # The login a peer must `ssh` as to open one of them here.
+            "user": USER,
         }
 
     @app.get("/api/node")
@@ -362,6 +374,30 @@ def create_app(self_port: int = 8765) -> FastAPI:
             project=project,
             statuses=tasks.STATUSES,
             render_ticket=render.render_ticket,
+        )
+
+    # ---- claude sessions -------------------------------------------------------
+
+    @app.get("/sessions", response_class=HTMLResponse)
+    async def sessions_page(request: Request):
+        """Every Claude Code session on every device, and the way to open each.
+
+        Opening is never done here: the links are `labboard://` URLs handled by the
+        *viewer's* machine, and the fallback is a command to paste. This service starts
+        nothing — it has no terminal to start it in, and stays read-only.
+        """
+        nodes = await tailnet.gather(self_port=self_port, local=_node_payload())
+        rows = sessions.rollup(nodes)
+        return _page(
+            request,
+            "sessions.html",
+            named=[r for r in rows if r.session.name],
+            unnamed=[r for r in rows if not r.session.name],
+            outdated=[n for n in nodes if n.reachable and n.sessions is None],
+            unreachable=[n for n in nodes if not n.reachable and n.online],
+            open_url=workspace.open_url,
+            open_command=workspace.open_command,
+            default_tmux=workspace.DEFAULT_TMUX,
         )
 
     @app.get("/healthz")

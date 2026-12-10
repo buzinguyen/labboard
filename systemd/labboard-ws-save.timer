@@ -1,0 +1,11 @@
+# Installed as-is by install.sh into ~/.config/systemd/user/.
+
+[Unit]
+Description=labboard — snapshot Claude sessions open in tmux, every two minutes
+
+[Timer]
+OnCalendar=*:0/2
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target

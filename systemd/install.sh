@@ -44,9 +44,18 @@ case ":$PATH:" in
   *) warn "~/.local/bin is not on PATH — add it so \`labboard\` resolves in new shells." ;;
 esac
 
+# `labboard ws up` can only rebuild tmux windows it has a record of, so keep one
+# current. The snapshot is skipped whenever no Claude session is open in tmux.
+say "Writing the tmux-snapshot timer"
+sed -e "s|@REPO@|$REPO|g" \
+    "$REPO/systemd/labboard-ws-save.service.in" > "$UNIT_DIR/labboard-ws-save.service"
+cp "$REPO/systemd/labboard-ws-save.timer" "$UNIT_DIR/labboard-ws-save.timer"
+
 say "Enabling service"
 systemctl --user daemon-reload
 systemctl --user enable --now labboard.service
+systemctl --user enable --now labboard-ws-save.timer \
+  || warn "could not enable the snapshot timer; \`labboard ws save\` still works by hand"
 
 # Without lingering, the service dies when the last SSH session closes — which is
 # exactly the case on the headless workstations this exists to serve.
@@ -103,6 +112,8 @@ cat <<EOF
   logs     journalctl --user -u labboard -f
   restart  systemctl --user restart labboard
   pin      $REPO/.venv/bin/labboard pin add /path/to/results --title "..."
+  sessions labboard ws              (list Claude sessions, open one in tmux)
+  links    labboard ws handler      (let the browser's Open buttons start a terminal here)
   remove   systemctl --user disable --now labboard && tailscale serve --https=443 off
 
 EOF

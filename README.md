@@ -119,12 +119,15 @@ labboard tasks [project]         # this machine's tickets (local, no network)
 labboard tasks --check           # validate every ticket; non-zero exit on errors
 labboard inbox [project]         # results other devices reported, to fold into tickets
 labboard cache [--clear]         # how much derived data has accumulated
+labboard ws                      # Claude sessions on every device; pick one to open in tmux
+labboard ws open <name>          # open one by name (ssh's to its machine when needed)
+labboard ws up                   # rebuild the tmux windows a reboot wiped
 ```
 
 Then open `https://<node>.tail8b90f5.ts.net` for that machine, or `/portal` on any node
 for everything at once. Pages: **Projects** (`/projects`, the dashboard grid) → a project
-(`/p/<slug>`, all its tickets) · **Board** (`/board`, every ticket flat) · **Pins** ·
-**Tailnet**.
+(`/p/<slug>`, all its tickets) · **Board** (`/board`, every ticket flat) · **Sessions**
+(`/sessions`, every Claude Code session and a way to open it) · **Pins** · **Tailnet**.
 
 ### Finding things once there are many pins
 
@@ -350,6 +353,81 @@ project — write a receipt instead. Never put results *files* in a ticket; put 
 `artifacts:` and let labboard resolve it to a link. And never edit a note box — those are
 Buzi's, and they are not on disk for you to find.
 
+## Claude sessions and tmux
+
+Long-running work usually lives in a tmux session with one window per project, each
+running a Claude Code conversation. A reboot wipes the tmux server and leaves you
+re-creating every window by hand. labboard already knows which projects exist on which
+machine; this adds which *conversations* do, and puts them back.
+
+**One rule: a Claude session and a tmux window are the same thing under the same name.**
+Opening the session called `nature` gives you a tmux window called `nature`, in that
+session's directory, running `claude --resume <its id>`.
+
+```bash
+labboard ws                        # list every session on every device, open the one you pick
+labboard ws list [--all] [--local] # --all includes sessions nobody named
+labboard ws open nature            # by name; finds the machine that holds it
+labboard ws open nature -t work    # into the tmux session `work` (default: `claude`)
+labboard ws open --id 3f2a91c0 --name kite   # an unnamed session; names it on the way in
+labboard ws up                     # reopen what was open before the tmux server went away
+labboard ws save                   # record the current layout (a timer does this for you)
+labboard ws handler                # let the browser's Open buttons start a terminal here
+```
+
+- **A session opens where it lives.** For one on another machine, `ws open` runs
+  `ssh -t <node> labboard ws open …`, so the tmux server — and the work — stays beside the
+  transcript and survives your laptop going to sleep.
+- **Nothing is resumed twice.** A session already running in tmux is switched to, not
+  started again; two processes on one transcript would fork it. One running *outside* tmux
+  is refused unless you pass `--force`.
+- **Sessions are named in Claude**, with `/rename` or `claude --name`. The window follows
+  that name. A session nobody named is listed by its directory, and is given the window's
+  name when you open it.
+- **The default tmux session** is `claude`; set `LABBOARD_TMUX` to change it, or pass `-t`.
+
+### Surviving a reboot
+
+`systemd/install.sh` enables `labboard-ws-save.timer`, which every two minutes records
+which session is open in which window to `~/.config/labboard/workspace.toml`. After a
+reboot:
+
+```bash
+labboard ws up       # shows what it will reopen, asks, then attaches
+```
+
+The snapshot is protected from the two ways it could be lost before you use it: an empty
+layout is never written (right after a reboot nothing is open), and the first save under a
+new tmux server sets the previous server's snapshot aside rather than replacing it, so
+opening one window by hand first does not cost you the rest.
+
+Nothing is restored automatically at boot. Resuming a dozen conversations is a decision,
+not a side effect of powering on.
+
+### From the browser
+
+`/sessions` lists every session across the tailnet — device, project, directory, last
+activity, and whether it is running right now. Each row has two actions:
+
+- **Open** is a `labboard://` link. The browser hands it to labboard on *the computer you
+  are sitting at*, which opens a terminal and attaches — over `ssh` if the session is
+  elsewhere. Run `labboard ws handler` once on each computer you browse from (Linux
+  desktops; the browser asks before opening the first link).
+- **Copy** puts the equivalent command on the clipboard, for a terminal you already have.
+
+**The service itself starts nothing.** It has no route that opens a session, on purpose:
+every device on the tailnet can reach it, it is sandboxed away from tmux's socket, and it
+has no terminal to attach. A click acts on the viewer's machine, with the viewer's own
+`ssh` access, or not at all.
+
+What a node publishes about a session is its name, directory, last-activity time, size,
+and running/idle state. **Transcript content is never read into a payload** — the scanner
+looks for the title record and the working directory and ignores everything else.
+
+A `labboard://` link can be offered by any web page, so `labboard ws url` treats it as
+hostile: it may only name a session id and a tmux session, every field is pattern-checked,
+and the session must already be listed on a real tailnet node before anything runs.
+
 ## Viewers
 
 Markdown reports (`REPORT.md`, `RESULTS.md`, …) · video with lazy transcoding · image
@@ -391,5 +469,7 @@ uv run pytest        # the guard is covered adversarially; keep it that way
 | `src/labboard/media.py` | ffmpeg thumbnails + lazy transcode |
 | `src/labboard/render.py` | markdown / code / CSV rendering |
 | `src/labboard/tailnet.py` | peer discovery for the portal |
+| `src/labboard/sessions.py` | Claude Code session discovery (metadata only) |
+| `src/labboard/workspace.py` | open sessions in tmux, snapshot/restore, `labboard://` links |
 | `src/labboard/app.py` | routes |
-| `systemd/` | user unit + install script |
+| `systemd/` | user units (service, tmux-snapshot timer) + install script |
